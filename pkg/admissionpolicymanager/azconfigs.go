@@ -30,6 +30,9 @@ func DefaultPolicyGeneratorConfigsForAzure(annotationBasedPlacementEnabled bool)
 				ReservedNamespacePrefixes: []string{utils.FleetNSNamePrefix, utils.KubeNSNamePrefix},
 				WhitelistedUsernames:      []string{aksSupportUser},
 			},
+			EndpointSliceExportsVAPGeneratorConfig: &EndpointSliceExportsValidatingAdmissionPolicyGenerator{
+				MemberNamespacePrefix: utils.FleetMemberNamespacePrefix,
+			},
 			AnnotatedForPlacementObjectsVAPGeneratorConfig: &AnnotatedForPlacementObjectsValidatingAdmissionPolicyGenerator{
 				ReservedNamespacePrefixes: []string{utils.FleetNSNamePrefix, utils.KubeNSNamePrefix},
 			},
@@ -42,6 +45,9 @@ func DefaultPolicyGeneratorConfigsForAzure(annotationBasedPlacementEnabled bool)
 		SvcAccountsAndTokenRequestsVAPGeneratorConfig: &ServiceAccountsAndTokenRequestsValidatingAdmissionPolicyGenerator{
 			ReservedNamespacePrefixes: []string{utils.FleetNSNamePrefix, utils.KubeNSNamePrefix},
 			WhitelistedUsernames:      []string{aksSupportUser},
+		},
+		EndpointSliceExportsVAPGeneratorConfig: &EndpointSliceExportsValidatingAdmissionPolicyGenerator{
+			MemberNamespacePrefix: utils.FleetMemberNamespacePrefix,
 		},
 	}
 }
