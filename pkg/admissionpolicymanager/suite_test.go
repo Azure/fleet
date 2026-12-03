@@ -102,7 +102,10 @@ var _ = BeforeSuite(func() {
 		// The custom resource definition of the test resources, which some test cases use as
 		// namespaced custom resources.
 		CRDInstallOptions: envtest.CRDInstallOptions{
-			Paths: []string{filepath.Join("../../", "test", "manifests", "test_testresources_crd.yaml")},
+			Paths: []string{
+				filepath.Join("../../", "test", "manifests", "test_testresources_crd.yaml"),
+				filepath.Join("testdata", "networking.fleet.azure.com_endpointsliceexports.yaml"),
+			},
 		},
 		ErrorIfCRDPathMissing: true,
 	}
