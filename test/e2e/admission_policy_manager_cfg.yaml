@@ -9,3 +9,5 @@ denyServiceAccountsAndTokenRequestsInReservedNamespaces:
   ReservedNamespacePrefixes:
     - fleet-
     - kube-
+denyEndpointSliceExportsOutsideMemberNamespaces:
+  MemberNamespacePrefix: fleet-member-

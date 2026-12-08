@@ -17,8 +17,6 @@ limitations under the License.
 package admissionpolicymanager
 
 import (
-	"fmt"
-
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
@@ -32,8 +30,8 @@ const (
 )
 
 const (
-	endpointSliceExportsVAPPolicyName        = "deny-endpointsliceexports-outside-member-namespaces"
-	endpointSliceExportsVAPPolicyBindingName = "deny-endpointsliceexports-outside-member-namespaces-binding"
+	endpointSliceExportsVAPPolicyName        = "fleet-builtin-deny-endpointsliceexports-outside-member-namespaces"
+	endpointSliceExportsVAPPolicyBindingName = "fleet-builtin-deny-endpointsliceexports-outside-member-namespaces-binding"
 	endpointSliceExportsAPIGroup             = "networking.fleet.azure.com"
 	endpointSliceExportsAPIVersion           = "v1alpha1"
 	endpointSliceExportsResourceName         = "endpointsliceexports"
@@ -48,10 +46,12 @@ type EndpointSliceExportsValidatingAdmissionPolicyGenerator struct {
 	MemberNamespacePrefix string
 }
 
+// Name returns the name of the generator, which is used to determine if the generator is enabled.
 func (g *EndpointSliceExportsValidatingAdmissionPolicyGenerator) Name() string {
 	return EndpointSliceExportsVAPGeneratorName
 }
 
+// Validate validates the configuration of the generator.
 func (g *EndpointSliceExportsValidatingAdmissionPolicyGenerator) Validate() error {
 	if g.MemberNamespacePrefix == "" {
 		return errors.NewUserError(nil, "member namespace prefix must be specified")
@@ -62,13 +62,15 @@ func (g *EndpointSliceExportsValidatingAdmissionPolicyGenerator) Validate() erro
 	return nil
 }
 
+// PoliciesWithBindings generates a ValidatingAdmissionPolicy and its binding that deny EndpointSliceExport
+// create and update requests outside Fleet-owned member namespaces.
+//
+// For simplicity, this method assumes that Validate has been called first.
 func (g *EndpointSliceExportsValidatingAdmissionPolicyGenerator) PoliciesWithBindings() ([]PolicyWithBindings, error) {
-	isInMemberNamespace, err := RawCELExpr(fmt.Sprintf(
-		`request.namespace.startsWith("%s") && has(namespaceObject.metadata.labels) && "%s" in namespaceObject.metadata.labels && namespaceObject.metadata.labels["%s"] == "true"`,
-		g.MemberNamespacePrefix,
-		placementv1beta1.FleetResourceLabelKey,
-		placementv1beta1.FleetResourceLabelKey,
-	)).Build()
+	isInMemberNamespace, err := LogicalAnd(
+		isInNamespaceWithPrefix(g.MemberNamespacePrefix),
+		namespaceHasLabel(placementv1beta1.FleetResourceLabelKey, "true"),
+	).Build()
 	if err != nil {
 		return nil, errors.Wraps(err, "failed to build CEL expression")
 	}

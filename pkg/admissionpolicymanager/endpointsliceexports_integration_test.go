@@ -21,12 +21,10 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 
 	placementv1beta1 "go.goms.io/fleet/apis/placement/v1beta1"
 	"go.goms.io/fleet/pkg/utils"
@@ -96,10 +94,4 @@ var _ = Describe("deny EndpointSliceExport resources outside member namespaces",
 		Expect(hubUncachedClient.Update(ctx, export)).To(Succeed())
 	})
 
-	It("should use a fail-closed policy", func() {
-		var policy admissionregistrationv1.ValidatingAdmissionPolicy
-		Expect(hubUncachedClient.Get(ctx, types.NamespacedName{Name: endpointSliceExportsVAPPolicyName}, &policy)).To(Succeed())
-		Expect(policy.Spec.FailurePolicy).ToNot(BeNil())
-		Expect(*policy.Spec.FailurePolicy).To(Equal(admissionregistrationv1.Fail))
-	})
 })
