@@ -21,17 +21,8 @@ before the agent starts, rather than alongside it.
 
 ## Publishing
 
-The chart is built and pushed by the `build-publish-mcr` GitHub workflow. Agent images are built and published to
-MCR by a separate pipeline; the workflow only resolves their already-published tags.
-
-Images are published to MCR as `<release tag>-<revision>` (for example `v0.18.16-1`), where the revision is bumped
-on every rebuild of the same source. The workflow selects the highest revision and derives the chart version from
-it by stripping the leading `v`, so image tag `v0.18.16-1` produces chart version `0.18.16-1`.
-
-The chart is checked out at the plain release tag, which can predate the move to `aks/v2/fleet`. The workflow rewrites
-the legacy `mcr.microsoft.com/aks/fleet/` prefix to `MCR_FLEET_REPO`, which is needed only while new image revisions
-are published from release tags whose chart still uses that prefix. It then fails before publishing if any image the
-rendered chart references is missing from MCR.
+This repository does not provide a GitHub workflow to publish this chart to MCR. Agent images are built and
+published by a separate pipeline.
 
 The image tags in `values.yaml` are placeholders of the form `${MEMBER_AGENT_IMAGE_VERSION}`, substituted by
 `envsubst` during `make helm-package-arc-member-cluster-agents`. That target rewrites `values.yaml` in place, so
