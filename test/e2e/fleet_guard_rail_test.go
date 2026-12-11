@@ -50,11 +50,12 @@ import (
 )
 
 const (
-	testUser     = "test-user"
-	testIdentity = "test-identity"
-	testKey      = "test-key"
-	testValue    = "test-value"
-	testReason   = "testReason"
+	testUser                                           = "test-user"
+	testIdentity                                       = "test-identity"
+	testKey                                            = "test-key"
+	testValue                                          = "test-value"
+	testReason                                         = "testReason"
+	endpointSliceExportNonMemberNamespaceDeniedMessage = "creating or updating EndpointSliceExport resources outside fleet member namespaces is disallowed"
 )
 
 var (
@@ -804,6 +805,30 @@ var _ = Describe("fleet guard rail for UPDATE work operations, in fleet prefixed
 })
 
 var _ = Describe("fleet guard rail networking E2Es", Serial, Ordered, func() {
+	Context("deny EndpointSliceExport create requests outside fleet member namespaces", func() {
+		namespaceName := fmt.Sprintf("endpoint-slice-export-guardrail-%d", GinkgoParallelProcess())
+
+		BeforeAll(func() {
+			if !EnabledVAPGenerators.Has(admissionpolicymanager.EndpointSliceExportsVAPGeneratorName) {
+				Skip("EndpointSliceExport validating admission policy is not enabled; skip the test")
+			}
+		})
+
+		BeforeEach(func() {
+			Expect(hubClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespaceName}})).Should(Succeed())
+		})
+
+		AfterEach(func() {
+			Expect(hubClient.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespaceName}})).Should(SatisfyAny(Succeed(), utils.NotFoundMatcher{}))
+		})
+
+		It("should deny an EndpointSliceExport in an ordinary namespace", func() {
+			ordinaryExport := endpointSliceExport(fmt.Sprintf("ordinary-%d", GinkgoParallelProcess()), namespaceName)
+			By("expecting denial of EndpointSliceExport creation in an ordinary namespace")
+			Expect(checkIfStatusErrorWithMessage(notMasterUser.Create(ctx, &ordinaryExport), endpointSliceExportNonMemberNamespaceDeniedMessage)).Should(Succeed())
+		})
+	})
+
 	Context("deny request to modify fleet networking resources in fleet member namespaces, for user not in member cluster identity", func() {
 		mcName := fmt.Sprintf(mcNameTemplate, GinkgoParallelProcess())
 		iseName := fmt.Sprintf(internalServiceExportNameTemplate, GinkgoParallelProcess())

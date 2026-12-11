@@ -92,6 +92,10 @@ func isInNamespaceWithPrefix(p string) CELExprTreeNode {
 	return RawCELExpr(fmt.Sprintf(`request.namespace.startsWith("%s")`, p))
 }
 
+func namespaceHasLabel(key, value string) CELExprTreeNode {
+	return RawCELExpr(fmt.Sprintf(`has(namespaceObject.metadata.labels) && "%[1]s" in namespaceObject.metadata.labels && namespaceObject.metadata.labels["%[1]s"] == "%[2]s"`, key, value))
+}
+
 // requestHasNamespace guards checks on request.namespace in policies that match cluster-scoped objects, as the
 // field is absent from requests on cluster-scoped objects (other than Namespace objects).
 func requestHasNamespace() CELExprTreeNode {

@@ -175,6 +175,47 @@ var _ = Describe("Policies, Policy Bindings and their Effects", Ordered, func() 
 			},
 			{
 				ObjectMeta: metav1.ObjectMeta{
+					Name: endpointSliceExportsVAPPolicyName,
+					Labels: map[string]string{
+						VAPManagedByKubeFleetLabelKey: VAPManagedByKubeFleetLabelValue,
+						VAPPartOfKubeFleetLabelKey:    VAPPartOfKubeFleetLabelValue,
+						VAPComponentKubeFleetLabelKey: VAPComponentAdmissionPolicyManagerLabelValue,
+					},
+				},
+				Spec: admissionregistrationv1.ValidatingAdmissionPolicySpec{
+					FailurePolicy: ptr.To(admissionregistrationv1.Fail),
+					MatchConstraints: &admissionregistrationv1.MatchResources{
+						NamespaceSelector: &metav1.LabelSelector{},
+						ObjectSelector:    &metav1.LabelSelector{},
+						ResourceRules: []admissionregistrationv1.NamedRuleWithOperations{
+							{
+								RuleWithOperations: admissionregistrationv1.RuleWithOperations{
+									Operations: []admissionregistrationv1.OperationType{
+										admissionregistrationv1.Create,
+										admissionregistrationv1.Update,
+									},
+									Rule: admissionregistrationv1.Rule{
+										APIGroups:   []string{endpointSliceExportsAPIGroup},
+										APIVersions: []string{endpointSliceExportsAPIVersion},
+										Resources:   []string{endpointSliceExportsResourceName},
+										Scope:       ptr.To(admissionregistrationv1.ScopeType("*")), // The system-enforced default.
+									},
+								},
+							},
+						},
+						MatchPolicy: ptr.To(admissionregistrationv1.Equivalent), // The system-enforced default.
+					},
+					Validations: []admissionregistrationv1.Validation{
+						{
+							Expression: `(request.namespace.startsWith("fleet-member-")) && (has(namespaceObject.metadata.labels) && "kubernetes-fleet.io/is-fleet-resource" in namespaceObject.metadata.labels && namespaceObject.metadata.labels["kubernetes-fleet.io/is-fleet-resource"] == "true")`,
+							Message:    endpointSliceExportsDenialMessage,
+							Reason:     ptr.To(metav1.StatusReasonForbidden),
+						},
+					},
+				},
+			},
+			{
+				ObjectMeta: metav1.ObjectMeta{
 					Name: annotatedForPlacementObjsVAPPolicyName,
 					Labels: map[string]string{
 						VAPManagedByKubeFleetLabelKey: VAPManagedByKubeFleetLabelValue,
@@ -298,6 +339,22 @@ var _ = Describe("Policies, Policy Bindings and their Effects", Ordered, func() 
 				},
 				Spec: admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec{
 					PolicyName: svcAccountsAndTokenRequestsVAPPolicyName,
+					ValidationActions: []admissionregistrationv1.ValidationAction{
+						admissionregistrationv1.Deny,
+					},
+				},
+			},
+			{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: endpointSliceExportsVAPPolicyBindingName,
+					Labels: map[string]string{
+						VAPManagedByKubeFleetLabelKey: VAPManagedByKubeFleetLabelValue,
+						VAPPartOfKubeFleetLabelKey:    VAPPartOfKubeFleetLabelValue,
+						VAPComponentKubeFleetLabelKey: VAPComponentAdmissionPolicyManagerLabelValue,
+					},
+				},
+				Spec: admissionregistrationv1.ValidatingAdmissionPolicyBindingSpec{
+					PolicyName: endpointSliceExportsVAPPolicyName,
 					ValidationActions: []admissionregistrationv1.ValidationAction{
 						admissionregistrationv1.Deny,
 					},
