@@ -35,6 +35,7 @@ import (
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	fleetv1beta1 "go.goms.io/fleet/apis/placement/v1beta1"
 	"go.goms.io/fleet/pkg/utils"
@@ -50,6 +51,104 @@ var statusCmpOptions = []cmp.Option{
 		// we're within the margin (1s) if x + margin >= y
 		return !t1.Time.Add(1 * time.Second).Before(t2.Time)
 	}),
+}
+
+func TestReconcileReservedNamespace(t *testing.T) {
+	newWork := func(name, namespace, parentNamespace string) *fleetv1beta1.Work {
+		return &fleetv1beta1.Work{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: namespace,
+				Labels: map[string]string{
+					fleetv1beta1.ParentNamespaceLabel: parentNamespace,
+					fleetv1beta1.ParentBindingLabel:   "binding",
+				},
+			},
+		}
+	}
+	tests := map[string]struct {
+		namespace     string
+		deleting      bool
+		wantCondition *metav1.Condition
+		wantDeleted   bool
+	}{
+		"binding in a fleet member namespace": {
+			namespace: "fleet-member-attacker",
+			wantCondition: &metav1.Condition{
+				Type:               string(fleetv1beta1.ResourceBindingWorkSynchronized),
+				Status:             metav1.ConditionFalse,
+				Reason:             "ReservedNamespace",
+				ObservedGeneration: 1,
+			},
+		},
+		"deleting binding in a kube namespace": {
+			namespace:   "kube-system",
+			deleting:    true,
+			wantDeleted: true,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			scheme := runtime.NewScheme()
+			if err := fleetv1beta1.AddToScheme(scheme); err != nil {
+				t.Fatalf("AddToScheme() = %v, want nil", err)
+			}
+			binding := &fleetv1beta1.ResourceBinding{
+				ObjectMeta: metav1.ObjectMeta{Name: "binding", Namespace: tc.namespace, Generation: 1},
+				Spec:       fleetv1beta1.ResourceBindingSpec{TargetCluster: "member", State: fleetv1beta1.BindingStateBound},
+			}
+			if tc.deleting {
+				now := metav1.Now()
+				binding.DeletionTimestamp = &now
+				binding.Finalizers = []string{fleetv1beta1.WorkFinalizer}
+			}
+			// The forged Works live outside the namespace of the binding's current target cluster.
+			forgedWorks := []client.Object{
+				newWork("forged-1", "fleet-member-victim", tc.namespace),
+				newWork("forged-2", "fleet-member-other", tc.namespace),
+			}
+			legitWork := newWork("legit", "fleet-member-victim", "app")
+			c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(binding).
+				WithObjects(append(forgedWorks, binding, legitWork)...).Build()
+			r := &Reconciler{Client: c}
+			key := client.ObjectKeyFromObject(binding)
+			req := reconcile.Request{NamespacedName: key}
+
+			if _, err := r.Reconcile(ctx, req); err != nil {
+				t.Fatalf("Reconcile(%v) = %v, want nil", key, err)
+			}
+			var works fleetv1beta1.WorkList
+			if err := c.List(ctx, &works); err != nil {
+				t.Fatalf("List() = %v, want nil", err)
+			}
+			gotWorks := make([]string, 0, len(works.Items))
+			for _, w := range works.Items {
+				gotWorks = append(gotWorks, w.Namespace+"/"+w.Name)
+			}
+			if diff := cmp.Diff([]string{"fleet-member-victim/legit"}, gotWorks); diff != "" {
+				t.Errorf("Work objects after Reconcile() mismatch (-want +got):\n%s", diff)
+			}
+
+			// A second pass runs as the Work deletions are observed.
+			if _, err := r.Reconcile(ctx, req); err != nil {
+				t.Fatalf("Reconcile(%v) = %v, want nil", key, err)
+			}
+			err := c.Get(ctx, key, binding)
+			if tc.wantDeleted {
+				if !k8serrors.IsNotFound(err) {
+					t.Errorf("Get(%v) = %v, want not found", key, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Get(%v) = %v, want nil", key, err)
+			}
+			if diff := cmp.Diff(tc.wantCondition, binding.GetCondition(tc.wantCondition.Type), cmpopts.IgnoreFields(metav1.Condition{}, "LastTransitionTime", "Message")); diff != "" {
+				t.Errorf("Binding condition mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
 }
 
 func TestGetWorkNamePrefixFromSnapshotName(t *testing.T) {

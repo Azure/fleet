@@ -37,6 +37,7 @@ import (
 	hubmetrics "go.goms.io/fleet/pkg/metrics/hub"
 	"go.goms.io/fleet/pkg/scheduler/framework"
 	"go.goms.io/fleet/pkg/scheduler/queue"
+	"go.goms.io/fleet/pkg/utils"
 	"go.goms.io/fleet/pkg/utils/controller"
 )
 
@@ -155,6 +156,12 @@ func (s *Scheduler) scheduleOnce(ctx context.Context, worker int) {
 
 		// Requeue for later processing.
 		s.queue.AddRateLimited(placementKey)
+		return
+	}
+
+	if utils.IsReservedNamespace(placement.GetNamespace()) {
+		klog.InfoS("Ignoring scheduling in a reserved namespace", "placement", placementKey)
+		s.queue.Forget(placementKey)
 		return
 	}
 

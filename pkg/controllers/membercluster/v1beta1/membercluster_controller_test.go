@@ -2172,7 +2172,12 @@ func TestHandleDelete(t *testing.T) {
 }
 
 func TestSyncRolePlacementPolicyWorkRule(t *testing.T) {
-	baseRules := []rbacv1.PolicyRule{utils.FleetClusterRule, utils.FleetPlacementRule, utils.FleetNetworkRule, utils.EventRule, utils.EventsK8sIoRule}
+	placementRule := rbacv1.PolicyRule{
+		Verbs:     []string{"get", "list", "watch", "update", "patch"},
+		APIGroups: []string{placementv1beta1.GroupVersion.Group},
+		Resources: []string{"works", "works/status"},
+	}
+	baseRules := []rbacv1.PolicyRule{utils.FleetClusterRule, placementRule, utils.FleetNetworkRule, utils.EventRule, utils.EventsK8sIoRule}
 	tests := map[string]struct {
 		enabled   bool
 		wantRules []rbacv1.PolicyRule

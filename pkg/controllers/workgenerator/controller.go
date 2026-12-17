@@ -103,6 +103,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, req controllerruntime.Reques
 		return controllerruntime.Result{}, controller.NewAPIServerError(true, err)
 	}
 
+	if utils.IsReservedNamespace(resourceBinding.GetNamespace()) {
+		return r.handleReservedNamespaceBinding(ctx, resourceBinding)
+	}
+
 	// handle the case the binding is deleting
 	if resourceBinding.GetDeletionTimestamp() != nil {
 		return r.handleDelete(ctx, resourceBinding)
@@ -352,6 +356,57 @@ func (r *Reconciler) handleDelete(ctx context.Context, resourceBinding fleetv1be
 		"number of associated work", len(works))
 	// we watch the work objects deleting events, so we can afford to wait a bit longer here as a fallback case.
 	return controllerruntime.Result{RequeueAfter: 30 * time.Second}, nil
+}
+
+// handleReservedNamespaceBinding refuses to generate Work for a binding in a reserved namespace and deletes
+// any Work previously generated from it. No legitimate placement is reconciled in a reserved namespace, so
+// such a binding was not created by the scheduler and its Works must not be applied on member clusters.
+func (r *Reconciler) handleReservedNamespaceBinding(ctx context.Context, resourceBinding fleetv1beta1.BindingObj) (controllerruntime.Result, error) {
+	bindingRef := klog.KObj(resourceBinding)
+	klog.InfoS("Ignoring binding in a reserved namespace", "binding", bindingRef)
+
+	// Find Works by their parent labels across all namespaces rather than by spec.targetCluster, as the
+	// target cluster of an untrusted binding may have changed since its Works were generated.
+	workList := &fleetv1beta1.WorkList{}
+	if err := r.Client.List(ctx, workList, client.MatchingLabels{
+		fleetv1beta1.ParentBindingLabel:   resourceBinding.GetName(),
+		fleetv1beta1.ParentNamespaceLabel: resourceBinding.GetNamespace(),
+	}); err != nil {
+		klog.ErrorS(err, "Failed to list the works generated from the binding in a reserved namespace", "binding", bindingRef)
+		return controllerruntime.Result{}, controller.NewAPIServerError(true, err)
+	}
+	for i := range workList.Items {
+		work := &workList.Items[i]
+		if err := r.Client.Delete(ctx, work); err != nil && !apierrors.IsNotFound(err) {
+			klog.ErrorS(err, "Failed to delete the work generated from the binding in a reserved namespace", "binding", bindingRef, "work", klog.KObj(work))
+			return controllerruntime.Result{}, controller.NewAPIServerError(false, err)
+		}
+		klog.InfoS("Deleted the work generated from the binding in a reserved namespace", "binding", bindingRef, "work", klog.KObj(work))
+	}
+
+	if resourceBinding.GetDeletionTimestamp() != nil {
+		if len(workList.Items) > 0 || !controllerutil.ContainsFinalizer(resourceBinding, fleetv1beta1.WorkFinalizer) {
+			// Deleted Works trigger another reconciliation through the Work watcher.
+			return controllerruntime.Result{}, nil
+		}
+		controllerutil.RemoveFinalizer(resourceBinding, fleetv1beta1.WorkFinalizer)
+		if err := r.Client.Update(ctx, resourceBinding); err != nil {
+			klog.ErrorS(err, "Failed to remove the work finalizer from the binding in a reserved namespace", "binding", bindingRef)
+			return controllerruntime.Result{}, controller.NewUpdateIgnoreConflictError(err)
+		}
+		return controllerruntime.Result{}, nil
+	}
+
+	if !meta.SetStatusCondition(&resourceBinding.GetBindingStatus().Conditions, metav1.Condition{
+		Type:               string(fleetv1beta1.ResourceBindingWorkSynchronized),
+		Status:             metav1.ConditionFalse,
+		Reason:             "ReservedNamespace",
+		Message:            "Work cannot be synchronized for a binding in a reserved namespace",
+		ObservedGeneration: resourceBinding.GetGeneration(),
+	}) {
+		return controllerruntime.Result{}, nil
+	}
+	return controllerruntime.Result{}, r.updateBindingStatusWithRetry(ctx, resourceBinding)
 }
 
 // ensureFinalizer makes sure that the binding CR has a finalizer on it.

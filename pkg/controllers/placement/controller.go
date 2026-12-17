@@ -42,6 +42,7 @@ import (
 	fleetv1beta1 "go.goms.io/fleet/apis/placement/v1beta1"
 	hubmetrics "go.goms.io/fleet/pkg/metrics/hub"
 	"go.goms.io/fleet/pkg/scheduler/queue"
+	"go.goms.io/fleet/pkg/utils"
 	"go.goms.io/fleet/pkg/utils/annotations"
 	"go.goms.io/fleet/pkg/utils/condition"
 	"go.goms.io/fleet/pkg/utils/controller"
@@ -100,6 +101,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, key controller.QueueKey) (ct
 		return ctrl.Result{}, controller.NewAPIServerError(true, err)
 	}
 
+	if utils.IsReservedNamespace(placementObj.GetNamespace()) {
+		klog.InfoS("Ignoring placement in a reserved namespace", "placement", klog.KObj(placementObj))
+		return ctrl.Result{}, nil
+	}
 	if placementObj.GetDeletionTimestamp() != nil {
 		return r.handleDelete(ctx, placementObj)
 	}
