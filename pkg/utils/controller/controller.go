@@ -268,6 +268,8 @@ func (w *controller) processNextWorkItem(ctx context.Context) bool {
 
 	metrics.FleetActiveWorkers.WithLabelValues(w.name).Add(1)
 	defer metrics.FleetActiveWorkers.WithLabelValues(w.name).Add(-1)
+	metrics.ControllerRuntimeActiveWorkers.WithLabelValues(w.name).Add(1)
+	defer metrics.ControllerRuntimeActiveWorkers.WithLabelValues(w.name).Add(-1)
 
 	w.reconcileHandler(ctx, key)
 	return true
@@ -277,7 +279,9 @@ func (w *controller) reconcileHandler(ctx context.Context, key any) {
 	// Update metrics after processing each item
 	reconcileStartTS := time.Now()
 	defer func() {
-		metrics.FleetReconcileTime.WithLabelValues(w.name).Observe(time.Since(reconcileStartTS).Seconds())
+		reconcileTime := time.Since(reconcileStartTS).Seconds()
+		metrics.FleetReconcileTime.WithLabelValues(w.name).Observe(reconcileTime)
+		metrics.ControllerRuntimeReconcileTime.WithLabelValues(w.name).Observe(reconcileTime)
 	}()
 
 	// RunInformersAndControllers the syncHandler, passing it the Namespace/Name string of the
@@ -286,8 +290,9 @@ func (w *controller) reconcileHandler(ctx context.Context, key any) {
 	switch {
 	case err != nil:
 		w.queue.AddRateLimited(key)
+		w.recordReconcileResult(labelError)
 		metrics.FleetReconcileErrors.WithLabelValues(w.name).Inc()
-		metrics.FleetReconcileTotal.WithLabelValues(w.name, labelError).Inc()
+		metrics.ControllerRuntimeReconcileErrors.WithLabelValues(w.name).Inc()
 		klog.ErrorS(err, "Reconciler error")
 	case result.RequeueAfter > 0:
 		// The result.RequeueAfter request will be lost, if it is returned
@@ -296,14 +301,20 @@ func (w *controller) reconcileHandler(ctx context.Context, key any) {
 		// to result.RequestAfter
 		w.queue.Forget(key)
 		w.queue.AddAfter(key, result.RequeueAfter)
-		metrics.FleetReconcileTotal.WithLabelValues(w.name, labelRequeueAfter).Inc()
+		w.recordReconcileResult(labelRequeueAfter)
 	default:
 		// Forget indicates that an item is finished being retried.  Doesn't matter whether it's for perm failing
 		// or for success, we'll stop the rate limiter from tracking it.  This only clears the `rateLimiter`, you
 		// still have to call `Done` on the queue.
 		w.queue.Forget(key)
-		metrics.FleetReconcileTotal.WithLabelValues(w.name, labelSuccess).Inc()
+		w.recordReconcileResult(labelSuccess)
 	}
+}
+
+// recordReconcileResult reports the reconcile result to both the fleet and the controller-runtime metrics.
+func (w *controller) recordReconcileResult(result string) {
+	metrics.FleetReconcileTotal.WithLabelValues(w.name, result).Inc()
+	metrics.ControllerRuntimeReconcileTotal.WithLabelValues(w.name, result).Inc()
 }
 
 func (w *controller) initMetrics(workerNumber int) {
@@ -314,6 +325,14 @@ func (w *controller) initMetrics(workerNumber int) {
 	metrics.FleetReconcileTotal.WithLabelValues(w.name, labelRequeue).Add(0)
 	metrics.FleetReconcileTotal.WithLabelValues(w.name, labelSuccess).Add(0)
 	metrics.FleetWorkerCount.WithLabelValues(w.name).Set(float64(workerNumber))
+
+	metrics.ControllerRuntimeActiveWorkers.WithLabelValues(w.name).Set(0)
+	metrics.ControllerRuntimeReconcileErrors.WithLabelValues(w.name).Add(0)
+	metrics.ControllerRuntimeReconcileTotal.WithLabelValues(w.name, labelError).Add(0)
+	metrics.ControllerRuntimeReconcileTotal.WithLabelValues(w.name, labelRequeueAfter).Add(0)
+	metrics.ControllerRuntimeReconcileTotal.WithLabelValues(w.name, labelRequeue).Add(0)
+	metrics.ControllerRuntimeReconcileTotal.WithLabelValues(w.name, labelSuccess).Add(0)
+	metrics.ControllerRuntimeWorkerCount.WithLabelValues(w.name).Set(float64(workerNumber))
 }
 
 // NamespaceKeyFunc generates a namespaced key for any objects.

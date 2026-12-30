@@ -21,17 +21,24 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	dto "github.com/prometheus/client_model/go"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/util/workqueue"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	fleetv1beta1 "github.com/kubefleet-dev/kubefleet/apis/placement/v1beta1"
+	"github.com/kubefleet-dev/kubefleet/pkg/utils/controller/metrics"
 	"github.com/kubefleet-dev/kubefleet/test/utils/resource"
 )
 
@@ -1042,4 +1049,74 @@ func TestCollectResourceIdentifiersUsingMasterResourceSnapshot(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReconcileHandlerMetrics(t *testing.T) {
+	tests := []struct {
+		name       string
+		result     reconcile.Result
+		err        error
+		wantResult string
+		wantErrors float64
+	}{
+		{
+			name:       "error",
+			err:        errors.New("reconcile failed"),
+			wantResult: labelError,
+			wantErrors: 1,
+		},
+		{
+			name:       "requeue after",
+			result:     reconcile.Result{RequeueAfter: time.Hour},
+			wantResult: labelRequeueAfter,
+		},
+		{
+			name:       "success",
+			wantResult: labelSuccess,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			name := "test-metrics-controller-" + tc.wantResult
+			reconcileFunc := func(_ context.Context, _ QueueKey) (reconcile.Result, error) {
+				return tc.result, tc.err
+			}
+			c := NewController(name, NamespaceKeyFunc, reconcileFunc, workqueue.DefaultTypedControllerRateLimiter[any]()).(*controller)
+			defer c.queue.ShutDown()
+
+			c.initMetrics(1)
+			c.reconcileHandler(context.Background(), "key")
+
+			got := map[string]float64{
+				"fleet_total":                   testutil.ToFloat64(metrics.FleetReconcileTotal.WithLabelValues(name, tc.wantResult)),
+				"fleet_errors":                  testutil.ToFloat64(metrics.FleetReconcileErrors.WithLabelValues(name)),
+				"fleet_time_count":              histogramSampleCount(t, metrics.FleetReconcileTime.WithLabelValues(name)),
+				"controller_runtime_total":      testutil.ToFloat64(metrics.ControllerRuntimeReconcileTotal.WithLabelValues(name, tc.wantResult)),
+				"controller_runtime_errors":     testutil.ToFloat64(metrics.ControllerRuntimeReconcileErrors.WithLabelValues(name)),
+				"controller_runtime_workers":    testutil.ToFloat64(metrics.ControllerRuntimeWorkerCount.WithLabelValues(name)),
+				"controller_runtime_time_count": histogramSampleCount(t, metrics.ControllerRuntimeReconcileTime.WithLabelValues(name)),
+			}
+			want := map[string]float64{
+				"fleet_total":                   1,
+				"fleet_errors":                  tc.wantErrors,
+				"fleet_time_count":              1,
+				"controller_runtime_total":      1,
+				"controller_runtime_errors":     tc.wantErrors,
+				"controller_runtime_workers":    1,
+				"controller_runtime_time_count": 1,
+			}
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("reconcileHandler() metrics mismatch (-want, +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func histogramSampleCount(t *testing.T, o prometheus.Observer) float64 {
+	t.Helper()
+	m := &dto.Metric{}
+	if err := o.(prometheus.Metric).Write(m); err != nil {
+		t.Fatalf("Write() = %v, want no error", err)
+	}
+	return float64(m.GetHistogram().GetSampleCount())
 }
