@@ -1078,6 +1078,26 @@ func TestReconcileHandlerMetrics(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			name := "test-metrics-controller-" + tc.wantResult
+			t.Cleanup(func() {
+				labels := prometheus.Labels{"controller": name}
+				for _, metric := range []interface {
+					DeletePartialMatch(prometheus.Labels) int
+				}{
+					metrics.FleetReconcileTotal,
+					metrics.FleetReconcileErrors,
+					metrics.FleetReconcileTime,
+					metrics.FleetWorkerCount,
+					metrics.FleetActiveWorkers,
+					metrics.ControllerRuntimeReconcileTotal,
+					metrics.ControllerRuntimeReconcileErrors,
+					metrics.ControllerRuntimeReconcileTime,
+					metrics.ControllerRuntimeWorkerCount,
+					metrics.ControllerRuntimeActiveWorkers,
+				} {
+					metric.DeletePartialMatch(labels)
+				}
+			})
+
 			reconcileFunc := func(_ context.Context, _ QueueKey) (reconcile.Result, error) {
 				return tc.result, tc.err
 			}
